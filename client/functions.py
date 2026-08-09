@@ -170,13 +170,6 @@ def Function_SetWidgetValue(
             widget.toggled.connect(EditConfig)
             EditConfig(value)
 
-    if isinstance(widget, (Table_APIKeys)):
-        widget.setValue(ast.literal_eval(str(value)))
-        def EditConfig(value):
-            config.editConfig(section, option, str(value))
-        if config is not None:
-            widget.valueChanged.connect(EditConfig)
-            EditConfig(value)
 
 
 class ParamsManager:

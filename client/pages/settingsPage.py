@@ -8,6 +8,7 @@ from QEasyWidgets.Components import *
 
 from .common import ComponentFlag, SubPage, Page
 #from assets import *
+from credentials import CredentialsStore
 from functions import *
 
 ##############################################################################################################################
@@ -40,7 +41,10 @@ class SubSettingsPage(SubPage):
             }
         )
 
-    def _addToChildFrame(self, label: LabelBase, inputWidget: QWidget, menuButton: MenuButton):
+    def _addToChildFrame(self, *args):
+        if len(args) == 1 and isinstance(args[0], QLayout): # 复合布局直接复用 SubPage 的实现
+            return super()._addToChildFrame(*args)
+        label, inputWidget, menuButton = args
         label.setSizePolicy(QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed))
         inputWidget.setMinimumSize(QSize(123, 30))
         menuButton.setFixedSize(QSize(27, 27))
@@ -141,19 +145,75 @@ class SubSettingsPage(SubPage):
     def addAPIKeyTableFrame(self,
         rootItemText: Optional[str] = None, toolBoxText: Optional[str] = None, text: str = ...,
         headerLabels: list = ...,
-        section: str = ..., option: str = ..., defaultValue: str = ..., paramsManager: Optional[ParamsManager] = None,
+        sources: list = ..., credentials: CredentialsStore = ...,
     ):
         label = LabelBase()
         table = Table_APIKeys()
         button = MenuButton()
         self._setLabelText(label, text)
         table.setHorizontalHeaderLabels(headerLabels)
-        (paramsManager or self.paramsManager).setParam(table, section, option, defaultValue)
-        #self._setButtonMenu(button, table)
+        table.setValue({source: credentials.apiKey(source) for source in sources})
+        table.valueChanged.connect(lambda values: credentials.setApiKeys(values))
+        button.setMenu(
+            actionEvents = {
+                self.tr("清空"): lambda: table.setValue({source: "" for source in sources}),
+            }
+        )
         self.apiKeyTable = table
         containerDict = self._addToContainer(rootItemText, toolBoxText, text, label, table, button)
         return {
             ComponentFlag.Table: table,
+            **containerDict
+        }
+
+    def addTranssionCredentialFrame(self,
+        rootItemText: Optional[str] = None, toolBoxText: Optional[str] = None, text: str = ...,
+        envs: list = ..., credentials: CredentialsStore = ...,
+    ):
+        current = credentials.transsion()
+        envs = list(envs) or list(credentials.transsionEnvs)
+
+        label_env = LabelBase()
+        self._setLabelText(label_env, "环境", 9)
+        comboBox_env = ComboBoxBase()
+        comboBox_env.addItems(envs)
+        env = current.get("env") or (envs[0] if envs else "")
+        comboBox_env.setCurrentText(env) if env in envs else comboBox_env.setCurrentIndex(0)
+
+        label_appID = LabelBase()
+        self._setLabelText(label_appID, "App ID", 9)
+        lineEdit_appID = LineEditBase()
+        lineEdit_appID.setPlaceholderText("Please enter the transsion appID")
+        lineEdit_appID.setText(current.get("appID", ""))
+
+        label_appSecret = LabelBase()
+        self._setLabelText(label_appSecret, "App Secret", 9)
+        lineEdit_appSecret = LineEditBase()
+        lineEdit_appSecret.setEchoMode(QLineEdit.EchoMode.Password)
+        lineEdit_appSecret.setPlaceholderText("Please enter the transsion appSecret")
+        lineEdit_appSecret.setText(current.get("appSecret", ""))
+
+        comboBox_env.currentTextChanged.connect(lambda value: credentials.updateTranssion(env = value))
+        lineEdit_appID.textChanged.connect(lambda value: credentials.updateTranssion(appID = value))
+        lineEdit_appSecret.textChanged.connect(lambda value: credentials.updateTranssion(appSecret = value))
+
+        layout = QGridLayout()
+        layout.setSpacing(12)
+        layout.setColumnStretch(1, 1)
+        layout.addWidget(label_env, 0, 0)
+        layout.addWidget(comboBox_env, 0, 1)
+        layout.addWidget(label_appID, 1, 0)
+        layout.addWidget(lineEdit_appID, 1, 1)
+        layout.addWidget(label_appSecret, 2, 0)
+        layout.addWidget(lineEdit_appSecret, 2, 1)
+
+        self.transsionEnv = comboBox_env
+        self.transsionAppID = lineEdit_appID
+        self.transsionAppSecret = lineEdit_appSecret
+        containerDict = self._addToContainer(rootItemText, toolBoxText, text, layout)
+        return {
+            ComponentFlag.ComboBox: comboBox_env,
+            ComponentFlag.LineEdit: lineEdit_appID,
             **containerDict
         }
 

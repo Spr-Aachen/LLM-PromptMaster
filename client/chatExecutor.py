@@ -26,12 +26,12 @@ class task_chatRequest:
         code: Optional[str] = None,
         message: Optional[list[dict]] = None,
         options: Optional[dict] = None,
-        apiKey: Optional[str] = None,
+        credentials: Optional[dict] = None,
         testTimes: Optional[int] = None
     ):
         def _clean(strVar):
             return (None if strVar.strip() == "" else strVar.strip()) if isinstance(strVar, str) else None
-        for result, statuscode in self.client.chatRequest(historyID, sourceName, _clean(env), mode, _clean(model), _clean(code), message, options, _clean(apiKey), testTimes):
+        for result, statuscode in self.client.chatRequest(historyID, sourceName, _clean(env), mode, _clean(model), _clean(code), message, options, credentials, testTimes):
             yield result
             time.sleep(0.03)
             if self.terminateFlag:

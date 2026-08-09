@@ -1,4 +1,3 @@
-import ast
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import *
 from QEasyWidgets import QFunctions as QFunc
@@ -64,10 +63,10 @@ class Table_APIKeys(TableBase):
             rowHeight
         )
 
-    def setValue(self, params: dict = {'%Source%': '%APIKey%'}):
+    def setValue(self, params: dict = None):
         self.clearRows()
         super().setColumnCount(self.columnCount())
-        for key, value in (params if isinstance(params, dict) else ast.literal_eval(params)).items():
+        for key, value in (params if isinstance(params, dict) else {}).items():
             QApplication.instance().processEvents()
             param = (key, value)
             self.addRow(param)

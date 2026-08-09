@@ -17,6 +17,7 @@ from QEasyWidgets.Windows import InputDialogBase
 from QEasyWidgets.Components import MenuBase
 
 from api import ApiClient
+from credentials import CredentialsStore, DEFAULT_TRANSISION_ENVS, TRANSISION_SOURCE
 from functions import *
 from windows import *
 from pages import *
@@ -405,20 +406,24 @@ class MainWindow(Window_MainWindow):
         self._addMessage('user', newMessage)
         # Update user messages
         api.addUserMessage(historyID, newMessage)
+        # Get source credentials from the client-local store
+        sourceName = self.subChatPage.comboBox_source.currentText()
+        sourceCredentials = self.credentials.requestCredentials(sourceName)
+        sourceEnv = self.credentials.envFor(sourceName)
         # Start a new thread to send the request
         chatRequestTask = task_chatRequest(api)
         self.chatRequestWorker = WorkerManager(
             executeMethod = chatRequestTask.execute,
             executeParams = (
                 historyID,
-                self.subChatPage.comboBox_source.currentText(),
-                None, #self.subChatPage.comboBox_env.currentText(),
+                sourceName,
+                sourceEnv,
                 self.subChatPage.comboBox_mode.currentData(),
                 self.subChatPage.comboBox_model.currentText(),
                 self.subChatPage.lineEdit_assistantID.text(),
                 newMessage,
                 None,
-                self.subSettingsPage.apiKeyTable.getValue().get(self.subChatPage.comboBox_source.currentText(), None),
+                sourceCredentials,
                 totalTestTimes
             ),
             terminateMethod = chatRequestTask.terminate,
@@ -618,15 +623,39 @@ class MainWindow(Window_MainWindow):
             QCA.translate('MainWindow', "对话页面"), self.subChatPage, showNavigator = False
         )
 
+        # Client-local credentials: the server never persists secrets
+        providerEntries = api.getProviders()
+        keySources = [
+            entry.get('id') for entry in providerEntries
+            if entry.get('id') and entry.get('id') != TRANSISION_SOURCE
+        ]
+        transsionEntry = next(
+            (entry for entry in providerEntries if entry.get('id') == TRANSISION_SOURCE), None
+        )
+        transsionEnvs = (transsionEntry or {}).get('envs') or list(DEFAULT_TRANSISION_ENVS)
+
+        self.credentials = CredentialsStore(
+            Path(configDir).joinpath('credentials.yaml').as_posix(),
+            keySources = keySources,
+            transsionEnvs = transsionEnvs,
+        )
+
         self.subSettingsPage = SubSettingsPage(self.ui.Page_Settings, paramsManager)
         self.subSettingsPage.addAPIKeyTableFrame(
             rootItemText = QCA.translate('MainWindow', "参数设置"),
             text = QCA.translate('MainWindow', "API Key"),
             headerLabels = ["源", "API Key"],
-            section = 'Chat Params',
-            option = 'API Keys',
-            defaultValue = {source: '' for source in api.getModelsInfo().keys()}
+            sources = keySources,
+            credentials = self.credentials,
         )
+        if transsionEntry is not None:
+            self.subSettingsPage.addTranssionCredentialFrame(
+                rootItemText = QCA.translate('MainWindow', "参数设置"),
+                toolBoxText = QCA.translate('MainWindow', "Transsion 凭据"),
+                text = QCA.translate('MainWindow', "App ID / App Secret"),
+                envs = transsionEnvs,
+                credentials = self.credentials,
+            )
 
         self.ui.Page_Settings.addSubPage(
             QCA.translate('MainWindow', "设置页面"), self.subSettingsPage, showNavigator = True

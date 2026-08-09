@@ -191,7 +191,7 @@ class ApiClient:
         code: Optional[str] = None,
         message: Optional[list[dict]] = None,
         options: Optional[dict] = None,
-        apiKey: Optional[str] = None,
+        credentials: Optional[dict] = None,
         testTimes: Optional[int] = None,
     ) -> Iterator[tuple]:
         """
@@ -206,7 +206,7 @@ class ApiClient:
             'env': env,
             'message': message,
             'options': options,
-            'apiKey': apiKey,
+            'credentials': credentials,
             'testTimes': testTimes,
         }
         if mode == 'chat':
