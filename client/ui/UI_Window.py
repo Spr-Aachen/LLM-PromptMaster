@@ -192,7 +192,7 @@ class Ui_MainWindow(object):
         self.Page_Home.setObjectName(u"Page_Home")
         self.gridLayout_2 = QGridLayout(self.Page_Home)
         self.gridLayout_2.setObjectName(u"gridLayout_2")
-        self.Label_HomePage = QLabel(self.Page_Home)
+        self.Label_HomePage = LabelBase(self.Page_Home)
         self.Label_HomePage.setObjectName(u"Label_HomePage")
         self.Label_HomePage.setStyleSheet(u"font-size: 33px;")
         self.Label_HomePage.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -208,6 +208,36 @@ class Ui_MainWindow(object):
         self.StackedWidget_Pages.addWidget(self.Page_Settings)
 
         self.gridLayout.addWidget(self.StackedWidget_Pages, 1, 1, 1, 1)
+
+        self.Frame_StatusBar = QFrame(self.centralWidget)
+        self.Frame_StatusBar.setObjectName(u"Frame_StatusBar")
+        self.Frame_StatusBar.setMinimumSize(QSize(0, 30))
+        self.Frame_StatusBar.setMaximumSize(QSize(16777215, 30))
+        self.Frame_StatusBar.setStyleSheet(u"QFrame {\n"
+"	border-width: 1px 0px 0px 0px;\n"
+"	border-style: solid;\n"
+"	border-top-color: rgba(123, 123, 123, 60);\n"
+"}")
+        self.horizontalLayout_StatusBar = QHBoxLayout(self.Frame_StatusBar)
+        self.horizontalLayout_StatusBar.setSpacing(21)
+        self.horizontalLayout_StatusBar.setObjectName(u"horizontalLayout_StatusBar")
+        self.horizontalLayout_StatusBar.setContentsMargins(12, 0, 12, 0)
+        self.HorizontalSpacer_StatusBar = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.horizontalLayout_StatusBar.addItem(self.HorizontalSpacer_StatusBar)
+
+        self.Label_Status_UsageToday = LabelBase(self.Frame_StatusBar)
+        self.Label_Status_UsageToday.setObjectName(u"Label_Status_UsageToday")
+
+        self.horizontalLayout_StatusBar.addWidget(self.Label_Status_UsageToday)
+
+        self.Label_Status_Usage7d = LabelBase(self.Frame_StatusBar)
+        self.Label_Status_Usage7d.setObjectName(u"Label_Status_Usage7d")
+
+        self.horizontalLayout_StatusBar.addWidget(self.Label_Status_Usage7d)
+
+
+        self.gridLayout.addWidget(self.Frame_StatusBar, 2, 0, 1, 2)
 
         MainWindow.setCentralWidget(self.centralWidget)
 

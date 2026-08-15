@@ -169,14 +169,13 @@ class ApiClient:
     def getCapabilities(self) -> dict:
         return self.get("chat/getCapabilities")
 
-    def getModelsInfo(self) -> dict:
-        return self.get("chat/getModelsInfo")
-
-    def getMetaModels(self, refresh: bool = False) -> dict:
-        return self.get("api/meta/models", params = {"refresh": refresh} if refresh else None)
-
-    def getProviders(self) -> list:
-        return self.get("api/providers")
+    def getMetaModels(self, credentials: Optional[dict] = None, refresh: bool = False) -> dict:
+        if credentials is None:
+            return self.get("api/meta/models", params = {"refresh": refresh} if refresh else None)
+        return self.post(
+            "api/meta/models",
+            payload = {"refresh": refresh, "credentials": credentials},
+        )
 
     def getUsage(self, rangeName: str = "today") -> dict:
         return self.get("api/usage", params = {"range": rangeName})

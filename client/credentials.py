@@ -131,17 +131,11 @@ class CredentialsStore:
     ######################################################################
 
     def envFor(self, source: str) -> Optional[str]:
-        """
-        transsion 需要 uat/prod 环境, 其他来源不传 env
-        """
         if source == TRANSISION_SOURCE:
             return self._data["transsion"].get("env", "").strip() or None
         return None
 
     def requestCredentials(self, source: str) -> dict:
-        """
-        组装随请求发送的凭据; 空值传 None, 由服务端返回缺少凭据错误
-        """
         if source == TRANSISION_SOURCE:
             transsion = self._data["transsion"]
             return {
@@ -149,5 +143,22 @@ class CredentialsStore:
                 "appSecret": transsion.get("appSecret", "").strip() or None,
             }
         return {"apiKey": self.apiKey(source).strip() or None}
+
+    def catalogCredentials(self) -> dict:
+        payload = {}
+        for source in self.keySources:
+            apiKey = self.apiKey(source).strip()
+            if apiKey:
+                payload[source] = {"apiKey": apiKey}
+        transsion = self._data["transsion"]
+        appID = transsion.get("appID", "").strip()
+        appSecret = transsion.get("appSecret", "").strip()
+        if appID and appSecret:
+            payload[TRANSISION_SOURCE] = {
+                "appID": appID,
+                "appSecret": appSecret,
+                "env": transsion.get("env", "").strip() or None,
+            }
+        return payload
 
 ##############################################################################################################################

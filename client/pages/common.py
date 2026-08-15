@@ -96,7 +96,11 @@ class SubPage(WidgetBase):
                 groupBox_layout.addWidget(toolBox or childFrame)
                 groupBox.setTitle(rootItemText)
                 self.widgets[(rootItemText,)] = groupBox # record the groupbox
-        self.container.layout().addWidget(groupBox or toolBox or childFrame, alignment = Qt.AlignTop)
+        widget = groupBox or toolBox or childFrame
+        if widget.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Expanding: # 纵向可扩展的帧 (如聊天区) 不能设置顶对齐, 否则只会停留在 sizeHint 高度
+            self.container.layout().addWidget(widget)
+        else:
+            self.container.layout().addWidget(widget, alignment = Qt.AlignTop)
         return {
             ComponentFlag.Frame: childFrame,
             ComponentFlag.ToolBox: toolBox,

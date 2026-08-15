@@ -2,12 +2,14 @@
 
 import os
 import sys
+import time
 import argparse
+import requests
 import PyEasyUtils as EasyUtils
 from datetime import date, datetime
 from pathlib import Path
 from typing import Union, Optional
-from PySide6.QtCore import Qt, QObject, Signal, Slot, QThread, QSettings
+from PySide6.QtCore import Qt, QObject, Signal, Slot, QThread, QSettings, QTimer
 from PySide6.QtCore import QCoreApplication as QCA
 from PySide6.QtGui import QTextCursor, QAction, QStandardItem
 from PySide6.QtWidgets import *
@@ -16,14 +18,18 @@ from QEasyWidgets import componentsSignals, Theme, currentTheme, IconBase, Statu
 from QEasyWidgets.Windows import InputDialogBase
 from QEasyWidgets.Components import MenuBase
 
-from api import ApiClient
+from api import ApiClient, ApiError
 from credentials import CredentialsStore, DEFAULT_TRANSISION_ENVS, TRANSISION_SOURCE
 from functions import *
 from windows import *
 from pages import *
 from chatExecutor import *
+from usage import formatUsageLine, loadUsage
 
 ##############################################################################################################################
+
+# Streaming render interval (in seconds)
+STREAM_RENDER_INTERVAL = 0.06
 
 # Get current path
 currentPath = EasyUtils.getCurrentPath()
@@ -206,6 +212,8 @@ class PromptWindow(Window_PromptWindow):
 
 class MainWindow(Window_MainWindow):
     chatRequestWorker = None
+    streamState = None
+    streamToken = 0
 
     chatRoleDict = {
         'user': ChatRole.User,
@@ -370,9 +378,59 @@ class MainWindow(Window_MainWindow):
             break
 
     def recieveAnswer(self, historyID, recievedText, conversationName):
-        messages = api.recieveAnswer(historyID, recievedText)
+        messages = None
+        if recievedText:
+            try:
+                messages = api.recieveAnswer(historyID, recievedText)
+            except (ApiError, requests.RequestException) as exc:
+                MessageBoxBase.pop(
+                    self, QMessageBox.Warning, 'Warning',
+                    f'保存回答失败: {exc}'
+                )
         # Update assistant message
-        self._addMessage('assistant', messages) if self.currentConversationName() == conversationName else None
+        self._addMessage('assistant', messages) if messages and self.currentConversationName() == conversationName else None
+        self.refreshUsage()
+
+    def _onStreamChunk(self, token: int, text):
+        state = self.streamState
+        if state is None or state['token'] != token:
+            return
+        state['text'].append(str(text))
+        now = time.monotonic()
+        if now - state['lastRender'] < STREAM_RENDER_INTERVAL:
+            return
+        state['lastRender'] = now
+        self._renderStream(state)
+
+    def _renderStream(self, state: dict):
+        if self.currentConversationName() != state['conversationName']:
+            return
+        content = ''.join(state['text'])
+        if content:
+            self.subChatPage.messageBrowser.addMessage(
+                EasyUtils.toMarkdown(content), ChatRole.Contact, None, True
+            )
+
+    def _onStreamError(self, token: int, error):
+        state = self.streamState
+        if state is None or state['token'] != token:
+            return
+        state['error'] = error
+
+    def _onStreamFinished(self, token: int):
+        state = self.streamState
+        if state is None or state['token'] != token:
+            return
+        self.streamState = None
+        content = ''.join(state['text'])
+        if content:
+            self.recieveAnswer(state['historyID'], content, state['conversationName'])
+        else:
+            # 没有收到任何内容时, 用提示替换 Loading 气泡
+            hint = f"请求失败: {state['error']}" if state['error'] else "未收到内容, 请重试"
+            if self.currentConversationName() == state['conversationName']:
+                self.subChatPage.messageBrowser.addMessage(hint, ChatRole.Contact, None, True)
+        self.subChatPage.blockInput(False)
 
     def sendMessage(self):
         totalTestTimes = None
@@ -407,9 +465,20 @@ class MainWindow(Window_MainWindow):
         # Update user messages
         api.addUserMessage(historyID, newMessage)
         # Get source credentials from the client-local store
-        sourceName = self.subChatPage.comboBox_source.currentText()
+        sourceName = self.subChatPage.currentSourceName()
         sourceCredentials = self.credentials.requestCredentials(sourceName)
         sourceEnv = self.credentials.envFor(sourceName)
+        # Set stream state
+        self.streamToken += 1
+        streamToken = self.streamToken
+        self.streamState = {
+            'token': streamToken,
+            'historyID': historyID,
+            'conversationName': conversationName,
+            'text': [],
+            'lastRender': 0.0,
+            'error': None,
+        }
         # Start a new thread to send the request
         chatRequestTask = task_chatRequest(api)
         self.chatRequestWorker = WorkerManager(
@@ -418,8 +487,8 @@ class MainWindow(Window_MainWindow):
                 historyID,
                 sourceName,
                 sourceEnv,
-                self.subChatPage.comboBox_mode.currentData(),
-                self.subChatPage.comboBox_model.currentText(),
+                self.subChatPage.currentMode(),
+                self.subChatPage.currentModelName(),
                 self.subChatPage.lineEdit_assistantID.text(),
                 newMessage,
                 None,
@@ -430,15 +499,36 @@ class MainWindow(Window_MainWindow):
             threadPool = self.threadPool
         )
         self.chatRequestWorker.signals.result.connect(
-            lambda text: (
-                self.recieveAnswer(historyID, text, conversationName),
-                self.subChatPage.blockInput(False)
-            )
+            lambda text: self._onStreamChunk(streamToken, text)
+        )
+        self.chatRequestWorker.signals.error.connect(
+            lambda error: self._onStreamError(streamToken, error)
+        )
+        self.chatRequestWorker.signals.finished.connect(
+            lambda: self._onStreamFinished(streamToken)
         )
         self.chatRequestWorker.execute()
         self._addMessage('assistant', None, Status.Loading)
         self.subChatPage.inputEdit.clear()
         self.subChatPage.inputEdit.setFocus()
+
+    def refreshUsage(self):
+        usage = loadUsage(api)
+        self.ui.Label_Status_UsageToday.setText(formatUsageLine("today", usage.get("today")))
+        self.ui.Label_Status_Usage7d.setText(formatUsageLine("7d", usage.get("7d")))
+        if hasattr(self, "subSettingsPage"):
+            self.subSettingsPage.setUsage(usage)
+
+    def refreshModelCatalog(self, force: bool = True):
+        try:
+            catalog = api.getMetaModels(credentials = self.credentials.catalogCredentials(), refresh = force)
+        except (ApiError, requests.RequestException) as exc:
+            MessageBoxBase.pop(
+                self, QMessageBox.Warning, 'Warning',
+                f'获取模型目录失败: {exc}'
+            )
+            return
+        self.subChatPage.updateCatalog(catalog)
 
     def exitService(self):
         api.shutdown()
@@ -567,10 +657,28 @@ class MainWindow(Window_MainWindow):
         # view
         self.subChatPage = SubChatPage(self.ui.Page_Chat, paramsManager_chat)
         capabilities = api.getCapabilities()
+        catalog = api.getMetaModels()
+        providerEntries = catalog.get('providers') or []
+        keySources = [
+            entry.get('id') for entry in providerEntries
+            if entry.get('id') and entry.get('id') != TRANSISION_SOURCE
+        ]
+        transsionEntry = next(
+            (entry for entry in providerEntries if entry.get('id') == TRANSISION_SOURCE), None
+        )
+        transsionEnvs = (transsionEntry or {}).get('envs') or list(DEFAULT_TRANSISION_ENVS)
+
+        # Client-local credentials: the server never persists secrets
+        self.credentials = CredentialsStore(
+            Path(configDir).joinpath('credentials.yaml').as_posix(),
+            keySources = keySources,
+            transsionEnvs = transsionEnvs,
+        )
+        catalog = api.getMetaModels(credentials = self.credentials.catalogCredentials())
         self.subChatPage.setModelSettingFrame(
             rootItemText = QCA.translate("MainWindow", "设置"),
             text = "来源与模型",
-            modelInfos = api.getModelsInfo(),
+            catalog = catalog,
             modelSection = 'Input Params',
             modelOption = 'Model',
             modelDefaultValue = None,
@@ -611,7 +719,7 @@ class MainWindow(Window_MainWindow):
             #loadQuestionsEvent = self.loadQuestions,
             sendEvent = self.sendMessage,
             stopEvent = lambda: (
-                self.stopService,
+                self.stopService(),
                 Function_AnimateStackedWidget(
                     self.subChatPage.stackedWidget_sendAndStop,
                     self.subChatPage.stackedWidgetPage_send
@@ -623,23 +731,6 @@ class MainWindow(Window_MainWindow):
             QCA.translate('MainWindow', "对话页面"), self.subChatPage, showNavigator = False
         )
 
-        # Client-local credentials: the server never persists secrets
-        providerEntries = api.getProviders()
-        keySources = [
-            entry.get('id') for entry in providerEntries
-            if entry.get('id') and entry.get('id') != TRANSISION_SOURCE
-        ]
-        transsionEntry = next(
-            (entry for entry in providerEntries if entry.get('id') == TRANSISION_SOURCE), None
-        )
-        transsionEnvs = (transsionEntry or {}).get('envs') or list(DEFAULT_TRANSISION_ENVS)
-
-        self.credentials = CredentialsStore(
-            Path(configDir).joinpath('credentials.yaml').as_posix(),
-            keySources = keySources,
-            transsionEnvs = transsionEnvs,
-        )
-
         self.subSettingsPage = SubSettingsPage(self.ui.Page_Settings, paramsManager)
         self.subSettingsPage.addAPIKeyTableFrame(
             rootItemText = QCA.translate('MainWindow', "参数设置"),
@@ -647,6 +738,7 @@ class MainWindow(Window_MainWindow):
             headerLabels = ["源", "API Key"],
             sources = keySources,
             credentials = self.credentials,
+            refreshEvent = self.refreshModelCatalog,
         )
         if transsionEntry is not None:
             self.subSettingsPage.addTranssionCredentialFrame(
@@ -656,10 +748,25 @@ class MainWindow(Window_MainWindow):
                 envs = transsionEnvs,
                 credentials = self.credentials,
             )
+        self.modelRefreshTimer = QTimer(self)
+        self.modelRefreshTimer.setSingleShot(True)
+        self.modelRefreshTimer.setInterval(800)
+        self.modelRefreshTimer.timeout.connect(lambda: self.refreshModelCatalog(force = False))
+        self.subSettingsPage.apiKeyTable.valueChanged.connect(lambda values: self.modelRefreshTimer.start())
+        if transsionEntry is not None:
+            self.subSettingsPage.transsionEnv.currentTextChanged.connect(lambda value: self.modelRefreshTimer.start())
+            self.subSettingsPage.transsionAppID.textChanged.connect(lambda value: self.modelRefreshTimer.start())
+            self.subSettingsPage.transsionAppSecret.textChanged.connect(lambda value: self.modelRefreshTimer.start())
+        self.subSettingsPage.addUsageFrame(
+            rootItemText = QCA.translate('MainWindow', "用量"),
+            text = QCA.translate('MainWindow', "Token 与估算成本"),
+            refreshEvent = self.refreshUsage,
+        )
 
         self.ui.Page_Settings.addSubPage(
             QCA.translate('MainWindow', "设置页面"), self.subSettingsPage, showNavigator = True
         )
+        self.ui.Button_Menu_Settings.clicked.connect(self.refreshUsage)
 
         # Load prompts
         self.promptWindow.loadPrompts()
@@ -674,6 +781,9 @@ class MainWindow(Window_MainWindow):
 
         # Set Theme
         componentsSignals.setTheme.emit(paramsManager_chat.config.getValue('Settings', 'Theme', Theme.Auto))
+
+        # Get usage
+        self.refreshUsage()
 
         # Show window
         self.show()

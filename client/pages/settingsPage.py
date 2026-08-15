@@ -8,8 +8,9 @@ from QEasyWidgets.Components import *
 
 from .common import ComponentFlag, SubPage, Page
 #from assets import *
-from credentials import CredentialsStore
 from functions import *
+from credentials import CredentialsStore
+from usage import USAGE_RANGES, USAGE_RANGE_LABELS, formatCost, formatTokenCount, usageTotals
 
 ##############################################################################################################################
 
@@ -146,6 +147,7 @@ class SubSettingsPage(SubPage):
         rootItemText: Optional[str] = None, toolBoxText: Optional[str] = None, text: str = ...,
         headerLabels: list = ...,
         sources: list = ..., credentials: CredentialsStore = ...,
+        refreshEvent: object = None,
     ):
         label = LabelBase()
         table = Table_APIKeys()
@@ -154,10 +156,13 @@ class SubSettingsPage(SubPage):
         table.setHorizontalHeaderLabels(headerLabels)
         table.setValue({source: credentials.apiKey(source) for source in sources})
         table.valueChanged.connect(lambda values: credentials.setApiKeys(values))
+        actionEvents = {
+            self.tr("清空"): lambda: table.setValue({source: "" for source in sources}),
+        }
+        if refreshEvent is not None:
+            actionEvents = {self.tr("刷新模型"): lambda: refreshEvent(), **actionEvents}
         button.setMenu(
-            actionEvents = {
-                self.tr("清空"): lambda: table.setValue({source: "" for source in sources}),
-            }
+            actionEvents = actionEvents
         )
         self.apiKeyTable = table
         containerDict = self._addToContainer(rootItemText, toolBoxText, text, label, table, button)
@@ -216,6 +221,80 @@ class SubSettingsPage(SubPage):
             ComponentFlag.LineEdit: lineEdit_appID,
             **containerDict
         }
+
+    def addUsageFrame(self,
+        rootItemText: Optional[str] = None, toolBoxText: Optional[str] = None, text: str = ...,
+        refreshEvent: object = ...,
+    ):
+        label = LabelBase()
+        self._setLabelText(label, text)
+
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        grid.setContentsMargins(0, 0, 0, 0)
+        headerLabels = ["区间", "调用", "输入 tokens", "输出 tokens", "估算成本"]
+        for column, header in enumerate(headerLabels):
+            headerLabel = LabelBase()
+            self._setLabelText(headerLabel, header, 9)
+            grid.addWidget(headerLabel, 0, column)
+
+        self.usageCells = {}
+        for row, rangeName in enumerate(USAGE_RANGES, start = 1):
+            rangeLabel = LabelBase()
+            self._setLabelText(rangeLabel, USAGE_RANGE_LABELS.get(rangeName, rangeName), 9)
+            grid.addWidget(rangeLabel, row, 0)
+            for column, field in enumerate(("calls", "tokensIn", "tokensOut", "costUsd"), start = 1):
+                cell = LabelBase()
+                self._setLabelText(cell, "-", 9)
+                grid.addWidget(cell, row, column)
+                self.usageCells[(rangeName, field)] = cell
+
+        self.usageHint = LabelBase()
+        self._setLabelText(self.usageHint, "数据来自服务端 /api/usage", 9)
+        grid.addWidget(self.usageHint, len(USAGE_RANGES) + 1, 0, 1, len(headerLabels))
+
+        button = HollowButton()
+        button.setText("刷新")
+        button.clicked.connect(refreshEvent)
+
+        layout = QGridLayout()
+        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(label, 0, 0)
+        layout.addWidget(button, 0, 1, Qt.AlignRight)
+        layout.addLayout(grid, 1, 0, 1, 2)
+
+        return self._addToContainer(rootItemText, toolBoxText, text, layout)
+
+    def setUsage(self, usage: dict):
+        if not hasattr(self, "usageCells"):
+            return
+        estimated = False
+        unavailable = False
+        for rangeName in USAGE_RANGES:
+            summary = usage.get(rangeName)
+            if not isinstance(summary, dict):
+                unavailable = True
+                totals = {}
+            else:
+                totals = usageTotals(summary)
+            estimated = estimated or int(totals.get("estimatedCalls") or 0) > 0
+            values = {
+                "calls": "-" if not isinstance(summary, dict) else str(int(totals.get("calls") or 0)),
+                "tokensIn": formatTokenCount(totals.get("tokensIn")),
+                "tokensOut": formatTokenCount(totals.get("tokensOut")),
+                "costUsd": formatCost(totals.get("costUsd")),
+            }
+            for field, value in values.items():
+                self._setLabelText(self.usageCells[(rangeName, field)], value, 9)
+
+        if unavailable:
+            hint = "部分区间不可用, 请检查服务端"
+        elif estimated:
+            hint = "含估算调用 (provider 未上报 usage), 数字仅供参考"
+        else:
+            hint = "数据来自服务端 /api/usage"
+        self._setLabelText(self.usageHint, hint, 9)
 
 
 class SettingsPage(Page):
